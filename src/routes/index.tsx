@@ -2,9 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect, type ReactNode } from "react";
 import {
   Briefcase, MessageSquare, Link2, FileEdit, Calendar, LayoutGrid, User,
-  X, Send, Paperclip, Plus, MoreHorizontal, ArrowLeft, AtSign, FileText, Copy, Share2,
+  X, Send, Paperclip, Plus, MoreHorizontal, ArrowLeft, AtSign, FileText,
   Upload, Trash2, Loader2,
-  RefreshCw, Download,
 } from "lucide-react";
 
 const BACKEND_URL = "https://b00dee1a-faf6-4ce1-acba-96e99e4523cb-00-2lowjfdxf78br.spock.replit.dev";
@@ -369,12 +368,12 @@ type AppItem = {
 };
 
 const INITIAL_APPS: AppItem[] = [
-  { name: "Notion", description: "Sync pages, databases, and docs into your workspace memory.", connected: true },
+  { name: "Notion", description: "Sync pages, databases, and docs into your workspace memory.", connected: false },
   { name: "Trello", description: "Sync boards, lists, and cards into your workspace memory.", connected: false },
   { name: "Drive", description: "Ingest Google Drive files and folders for retrieval.", connected: false },
   { name: "Docs", description: "Read and draft directly in Google Docs.", connected: false },
   { name: "Sheets", description: "Pull structured data from Google Sheets.", connected: false },
-  { name: "Slack", description: "Surface threads and post agent outputs to channels.", connected: true },
+  { name: "Slack", description: "Surface threads and post agent outputs to channels.", connected: false },
   { name: "Gmail", description: "Reference threads and draft outbound replies.", connected: false },
   { name: "Zoom", description: "Import meeting transcripts as context.", connected: false },
   { name: "Figma", description: "Reference frames and design tokens in generations.", connected: false },
@@ -383,6 +382,21 @@ const INITIAL_APPS: AppItem[] = [
 function AppGrid({ layout }: { layout: "grid" | "list" }) {
   const [apps, setApps] = useState<AppItem[]>(INITIAL_APPS);
   const [connecting, setConnecting] = useState<string | null>(null);
+
+  useEffect(() => {
+    const userId = getUserId();
+    if (!userId) return;
+    fetch(`${BACKEND_URL}/api/connections/${userId}`)
+      .then((r) => r.ok ? r.json() : null)
+      .then((data: { connections?: string[] } | null) => {
+        if (!data?.connections) return;
+        const connected = new Set(data.connections.map((c: string) => c.toLowerCase()));
+        setApps((prev) =>
+          prev.map((a) => ({ ...a, connected: connected.has(a.name.toLowerCase()) }))
+        );
+      })
+      .catch(() => {});
+  }, []);
 
   const connectApp = async (appName: string) => {
     if (typeof window === "undefined") return;
@@ -497,12 +511,12 @@ function ProfilePanel() {
     <div className="p-3 space-y-4">
       <div className="flex flex-col items-center text-center gap-2 pt-2">
         <div className="h-20 w-20 rounded-full bg-neutral-900 text-white flex items-center justify-center text-lg font-semibold">
-          MN
+          CB
         </div>
         <div>
-          <div className="text-sm font-semibold">Mock Name</div>
-          <div className="text-[11px] text-neutral-500">mock.name@acme.co</div>
-          <div className="text-[10px] text-neutral-400 mt-0.5">Marketing Brain · Acme Co.</div>
+          <div className="text-sm font-semibold">Your Workspace</div>
+          <div className="text-[11px] text-neutral-500 font-mono truncate max-w-[200px]">{getUserId().slice(0, 12)}…</div>
+          <div className="text-[10px] text-neutral-400 mt-0.5">Company Brain</div>
         </div>
       </div>
       <div className="space-y-1">
@@ -546,7 +560,7 @@ function Canvas({ active }: { active: RailKey }) {
         body: JSON.stringify({
           user_id: getUserId(),
           message: t,
-          model: "gemini/gemini-3.1-flash-lite",
+          model: "gemini/gemini-2.0-flash",
         }),
       });
       const data = await res.json().catch(() => ({} as Record<string, unknown>));
@@ -646,105 +660,3 @@ function Canvas({ active }: { active: RailKey }) {
   );
 }
 
-function OutputBlock() {
-  const collaborators = [
-    { initials: "JM", tone: "bg-neutral-800" },
-    { initials: "AR", tone: "bg-neutral-600" },
-    { initials: "JK", tone: "bg-neutral-400" },
-  ];
-  return _OutputBlockImpl(collaborators);
-}
-
-function GeneratedAssetBlock() {
-  return (
-    <article className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden max-w-3xl">
-      <header className="flex items-start justify-between gap-3 px-4 py-3 border-b border-neutral-200">
-        <div className="min-w-0">
-          <div className="text-[10px] uppercase tracking-wider text-neutral-500">Output Block · Native Asset</div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold truncate">Generated Asset Document</h3>
-            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-neutral-200 bg-neutral-50 text-neutral-600">
-              v1.0 Native
-            </span>
-          </div>
-        </div>
-        <button className="p-1.5 rounded-md border border-neutral-200 hover:bg-neutral-50 text-neutral-600">
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </button>
-      </header>
-      <div className="px-4 py-3">
-        <div className="grid grid-cols-2 gap-2">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={i}
-              className="aspect-square rounded-lg bg-neutral-100 border border-neutral-200 flex items-center justify-center"
-            >
-              <FileText className="h-6 w-6 text-neutral-400" />
-            </div>
-          ))}
-        </div>
-      </div>
-      <footer className="flex items-center justify-end gap-2 px-4 py-3 border-t border-neutral-200 bg-neutral-50/50">
-        <button className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-neutral-200 bg-white text-xs font-medium text-neutral-700 hover:bg-neutral-50">
-          <RefreshCw className="h-3.5 w-3.5" /> Regenerate
-        </button>
-        <button className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-neutral-900 text-white text-xs font-medium hover:bg-neutral-700">
-          <Download className="h-3.5 w-3.5" /> Export / Download
-        </button>
-      </footer>
-    </article>
-  );
-}
-
-function _OutputBlockImpl(collaborators: { initials: string; tone: string }[]) {
-  return (
-    <article className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden max-w-3xl">
-      <header className="flex items-start justify-between gap-3 px-4 py-3 border-b border-neutral-200">
-        <div className="min-w-0">
-          <div className="text-[10px] uppercase tracking-wider text-neutral-500">Output Block · Email Campaign</div>
-          <h3 className="text-sm font-semibold truncate">Q3 Email Campaign</h3>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button className="p-1.5 rounded-md border border-neutral-200 hover:bg-neutral-50 text-neutral-600"><Copy className="h-3.5 w-3.5" /></button>
-          <button className="p-1.5 rounded-md border border-neutral-200 hover:bg-neutral-50 text-neutral-600"><Share2 className="h-3.5 w-3.5" /></button>
-          <button className="p-1.5 rounded-md border border-neutral-200 hover:bg-neutral-50 text-neutral-600"><MoreHorizontal className="h-3.5 w-3.5" /></button>
-        </div>
-      </header>
-      <div className="px-4 py-3 space-y-3 text-sm text-neutral-800">
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-neutral-500 mb-1">Subject Line</div>
-          <p className="font-medium">Your Q3 starts here — three moves to ship this quarter.</p>
-        </div>
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-neutral-500 mb-1">Body Preview</div>
-          <p className="text-neutral-700 leading-relaxed">
-            Hi {"{first_name}"}, we lined up the Q3 launch around three pillars from your brand guide: tone,
-            audience, and proof. Here's the recommended cadence and the first send copy, ready to review.
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2 pt-1">
-          <Metric n="3" label="Sends" />
-          <Metric n="12.4k" label="Audience" />
-          <Metric n="A/B" label="Variant" />
-        </div>
-      </div>
-      <footer className="flex items-center justify-between px-4 py-2.5 border-t border-neutral-200 bg-neutral-50">
-        <div className="flex items-center gap-2">
-          <div className="flex -space-x-2">
-            {collaborators.map((c) => (
-              <div
-                key={c.initials}
-                className={`h-6 w-6 rounded-full ring-2 ring-neutral-50 ${c.tone} text-white text-[9px] font-semibold flex items-center justify-center`}
-                title={c.initials}
-              >
-                {c.initials}
-              </div>
-            ))}
-          </div>
-          <span className="text-[10px] text-neutral-500">3 collaborators · edited 4m ago</span>
-        </div>
-        <button className="text-[11px] font-medium text-neutral-700 hover:text-neutral-900">Open</button>
-      </footer>
-    </article>
-  );
-}
