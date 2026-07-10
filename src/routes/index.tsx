@@ -189,7 +189,7 @@ function WorkPanel({ tab, setTab }: { tab: WorkTab; setTab: (t: WorkTab) => void
               <button onClick={() => setFileView("manager")} className="text-left">
                 <Metric n={String(files.length)} label="Files" interactive />
               </button>
-              <Metric n="0" label="Sources" />
+              <Metric n="—" label="Sources" />
             </div>
             {files.length === 0 && (
               <p className="text-xs text-neutral-500 text-center py-4">No files yet. Upload your first file.</p>
@@ -543,7 +543,7 @@ function ProfilePanel() {
 
 /* ---------------- Column 3: Canvas ---------------- */
 function Canvas({ active }: { active: RailKey }) {
-  type Msg = { role: "user" | "assistant"; text: string; memory_context?: string[] };
+  type Msg = { role: "user" | "assistant"; text: string; memory_context?: string[]; is_error?: boolean };
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -563,6 +563,7 @@ function Canvas({ active }: { active: RailKey }) {
           model: "gemini/gemini-2.0-flash",
         }),
       });
+      if (!res.ok) throw new Error(`Backend returned HTTP ${res.status}`);
       const data = await res.json().catch(() => ({} as Record<string, unknown>));
       const reply =
         (data as { response?: string; reply?: string; message?: string }).response ??
@@ -571,8 +572,9 @@ function Canvas({ active }: { active: RailKey }) {
         "";
       const memory_context = (data as { memory_context?: string[] }).memory_context;
       setMessages((prev) => [...prev, { role: "assistant", text: reply, memory_context }]);
-    } catch {
-      setMessages((prev) => [...prev, { role: "assistant", text: "Failed to reach backend." }]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to reach backend.";
+      setMessages((prev) => [...prev, { role: "assistant", text: msg, is_error: true }]);
     } finally {
       setIsProcessing(false);
     }
@@ -605,7 +607,7 @@ function Canvas({ active }: { active: RailKey }) {
             </div>
           ) : (
             <div key={i} className="max-w-3xl space-y-2">
-              <div className="rounded-md bg-neutral-100 text-neutral-900 px-3 py-2 text-sm max-w-[85%] leading-snug whitespace-pre-wrap">
+              <div className={`rounded-md px-3 py-2 text-sm max-w-[85%] leading-snug whitespace-pre-wrap ${m.is_error ? "bg-red-50 text-red-700 border border-red-200" : "bg-neutral-100 text-neutral-900"}`}>
                 {m.text}
               </div>
               {m.memory_context && (
@@ -642,15 +644,17 @@ function Canvas({ active }: { active: RailKey }) {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                send();
+                void send();
               }
             }}
+            disabled={isProcessing}
             placeholder="Describe an output to generate…"
-            className="flex-1 bg-transparent outline-none text-sm placeholder:text-neutral-400"
+            className="flex-1 bg-transparent outline-none text-sm placeholder:text-neutral-400 disabled:opacity-50"
           />
           <button
-            onClick={send}
-            className="px-2.5 py-1.5 rounded-md bg-neutral-900 text-white text-xs font-medium hover:bg-neutral-700 flex items-center gap-1"
+            onClick={() => void send()}
+            disabled={isProcessing}
+            className="px-2.5 py-1.5 rounded-md bg-neutral-900 text-white text-xs font-medium hover:bg-neutral-700 flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Send className="h-3.5 w-3.5" /> Send
           </button>
