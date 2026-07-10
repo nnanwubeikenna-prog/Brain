@@ -181,3 +181,60 @@ async def fetch_trello_cards(user_id: str, connection_id: str) -> List[Dict[str,
     except Exception as e:
         logger.error(f"[nango] fetch_trello_cards unexpected error: {e}")
         raise RuntimeError(f"Failed to fetch Trello cards: {str(e)}") from e
+
+
+async def fetch_notion_databases(access_token: str) -> list:
+    """Fetch all database entries from Notion directly using access token."""
+    results = []
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                'https://api.notion.com/v1/search',
+                headers={
+                    'Authorization': f'Bearer {access_token}',
+                    'Notion-Version': '2022-06-28',
+                    'Content-Type': 'application/json'
+                },
+                json={'filter': {'value': 'database', 'property': 'object'}, 'page_size': 10}
+            )
+            databases = resp.json().get('results', [])
+            for db in databases:
+                db_id = db.get('id', '')
+                if not db_id:
+                    continue
+                resp2 = await client.post(
+                    f'https://api.notion.com/v1/databases/{db_id}/query',
+                    headers={
+                        'Authorization': f'Bearer {access_token}',
+                        'Notion-Version': '2022-06-28',
+                        'Content-Type': 'application/json'
+                    },
+                    json={'page_size': 20}
+                )
+                rows = resp2.json().get('results', [])
+                for row in rows:
+                    props = row.get('properties', {})
+                    content_parts = []
+                    for k, v in props.items():
+                        vtype = v.get('type', '')
+                        if vtype == 'title':
+                            text = ''.join(x.get('plain_text', '') for x in v.get('title', []))
+                            if text:
+                                content_parts.append(f'{k}: {text}')
+                        elif vtype == 'rich_text':
+                            text = ''.join(x.get('plain_text', '') for x in v.get('rich_text', []))
+                            if text:
+                                content_parts.append(f'{k}: {text}')
+                        elif vtype == 'select':
+                            sel = v.get('select') or {}
+                            if sel:
+                                content_parts.append(f'{k}: {sel.get("name", "")}')
+                        elif vtype == 'date':
+                            date = v.get('date') or {}
+                            if date:
+                                content_parts.append(f'{k}: {date.get("start", "")}')
+                    if content_parts:
+                        results.append({'title': 'Database Entry', 'content': '\n'.join(content_parts)})
+    except Exception as e:
+        logger.error(f'[nango] fetch_notion_databases error: {e}')
+    return results

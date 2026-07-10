@@ -7,7 +7,7 @@ from langgraph.graph import StateGraph, END
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import HumanMessage
 
-from api.tools.nango import fetch_notion_pages, fetch_trello_cards
+from api.tools.nango import fetch_notion_pages, fetch_trello_cards, fetch_notion_databases
 from api.memory.engine import store_memory
 
 logger = logging.getLogger(__name__)
