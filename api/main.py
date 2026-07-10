@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.routes.chat import router as chat_router
 from api.routes.connect import router as connect_router
+from api.routes.connections import router as connections_router
 from api.routes.memory import router as memory_router
 from api.routes.nango_session import router as nango_session_router
 from api.routes.skills import router as skills_router
@@ -26,6 +27,7 @@ app.add_middleware(
 
 app.include_router(chat_router, prefix="/api")
 app.include_router(connect_router, prefix="/api")
+app.include_router(connections_router, prefix="/api")
 app.include_router(memory_router, prefix="/api")
 app.include_router(nango_session_router, prefix="/api")
 app.include_router(skills_router, prefix="/api")

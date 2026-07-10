@@ -43,33 +43,23 @@ async def store_memory(
         snippet = content[:80].lower()
 
         async with driver.session() as session:
-            existing_result = await session.run(
-                """
-                MATCH (m:Memory)
-                WHERE m.user_id = $user_id
-                  AND m.is_current = true
-                  AND m.source = $source
-                  AND (
-                      toLower(m.content) CONTAINS $snippet
-                      OR $snippet CONTAINS toLower(substring(m.content, 0, 80))
-                  )
-                RETURN m.id AS id
-                LIMIT 1
-                """,
-                user_id=user_id,
-                source=source,
-                snippet=snippet,
-            )
-            existing = await existing_result.single()
-
-            if existing:
-                await session.run(
-                    "MATCH (m:Memory {id: $id}) SET m.is_current = false",
-                    id=existing["id"],
-                )
-
+            # Single atomic statement: optionally retire the old matching memory,
+            # then unconditionally create the new one — eliminates the race window
+            # that existed between the old two-query check-then-create pattern.
             await session.run(
                 """
+                OPTIONAL MATCH (old:Memory)
+                WHERE old.user_id = $user_id
+                  AND old.is_current = true
+                  AND old.source = $source
+                  AND (
+                      toLower(old.content) CONTAINS $snippet
+                      OR $snippet CONTAINS toLower(substring(old.content, 0, 80))
+                  )
+                WITH old LIMIT 1
+                FOREACH (o IN CASE WHEN old IS NOT NULL THEN [old] ELSE [] END |
+                  SET o.is_current = false
+                )
                 CREATE (m:Memory {
                     id: $id,
                     content: $content,
@@ -80,10 +70,11 @@ async def store_memory(
                     is_skill: $is_skill
                 })
                 """,
+                user_id=user_id,
+                source=source,
+                snippet=snippet,
                 id=new_id,
                 content=content,
-                source=source,
-                user_id=user_id,
                 timestamp=timestamp,
                 is_skill=is_skill,
             )
