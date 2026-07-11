@@ -415,7 +415,8 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
       const data = await res.json() as { token?: string; error?: string };
       if (!data.token) throw new Error(data.error ?? 'No session token returned');
 
-      const nango = new Nango({ connectSessionToken: data.token });
+      console.log('[ConnectApp] token received, integrationId:', integrationId);
+      const nango = new Nango({ connectSessionToken: data.token, debug: true });
       nango.auth(integrationId)
         .then((result: { providerConfigKey: string; connectionId: string }) => {
           setApps((prev) =>
@@ -437,11 +438,15 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
           setConnecting(null);
         })
         .catch((err: unknown) => {
-          console.error('[ConnectApp] nango.auth error', err);
+          console.error('[ConnectApp] nango.auth FAILED — full error object:', err);
+          if (err && typeof err === 'object') {
+            console.error('[ConnectApp] error keys:', Object.keys(err));
+            console.error('[ConnectApp] error JSON:', JSON.stringify(err, null, 2));
+          }
           setConnecting(null);
         });
     } catch (err) {
-      console.error('[ConnectApp] session error', err);
+      console.error('[ConnectApp] session fetch error', err);
       setConnecting(null);
     }
   };
