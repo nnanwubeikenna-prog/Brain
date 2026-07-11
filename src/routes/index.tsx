@@ -415,13 +415,20 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
       const data = await res.json() as { token?: string; error?: string };
       if (!data.token) throw new Error(data.error ?? 'No session token returned');
 
-      console.log('[ConnectApp] token received, integrationId:', integrationId);
+      console.log('[ConnectApp] token prefix:', data.token.slice(0, 20) + '…', '| integrationId:', integrationId);
       const nango = new Nango({ connectSessionToken: data.token, debug: true });
-      nango.auth(integrationId)
-        .then((result: { providerConfigKey: string; connectionId: string }) => {
+
+      const timeout = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('nango.auth() timed out after 30 s — OAuth window may have been blocked or closed')), 30_000)
+      );
+
+      Promise.race([nango.auth(integrationId), timeout])
+        .then((result) => {
+          const r = result as { providerConfigKey: string; connectionId: string };
+          console.log('[ConnectApp] auth SUCCESS — providerConfigKey:', r.providerConfigKey, '| connectionId:', r.connectionId);
           setApps((prev) =>
             prev.map((a) =>
-              a.name.toLowerCase() === result.providerConfigKey.toLowerCase()
+              a.name.toLowerCase() === r.providerConfigKey.toLowerCase()
                 ? { ...a, connected: true }
                 : a
             )
@@ -431,17 +438,19 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               user_id: userId,
-              tool: appName,
-              connection_id: result.connectionId,
+              tool: appName.toLowerCase(),
+              connection_id: r.connectionId,
             }),
           });
           setConnecting(null);
         })
         .catch((err: unknown) => {
-          console.error('[ConnectApp] nango.auth FAILED — full error object:', err);
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error('[ConnectApp] nango.auth FAILED:', msg);
           if (err && typeof err === 'object') {
-            console.error('[ConnectApp] error keys:', Object.keys(err));
-            console.error('[ConnectApp] error JSON:', JSON.stringify(err, null, 2));
+            const e = err as Record<string, unknown>;
+            console.error('[ConnectApp] error type:', e['type']);
+            console.error('[ConnectApp] full error:', JSON.stringify(err, null, 2));
           }
           setConnecting(null);
         });
