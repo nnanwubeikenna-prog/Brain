@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect, type ReactNode } from "react";
+import Nango from "@nangohq/frontend";
 import {
   Briefcase, MessageSquare, Link2, FileEdit, Calendar, LayoutGrid, User,
   X, Send, Paperclip, Plus, MoreHorizontal, ArrowLeft, AtSign, FileText,
@@ -411,11 +412,36 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
         body: JSON.stringify({ user_id: userId, integration_id: integrationId }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json() as { token?: string };
-      if (!data.token) throw new Error('No token');
-      window.location.href = 'https://connect.nango.dev/?session_token=' + data.token;
+      const data = await res.json() as { token?: string; error?: string };
+      if (!data.token) throw new Error(data.error ?? 'No session token returned');
+
+      const nango = new Nango({ connectSessionToken: data.token });
+      nango.auth(integrationId)
+        .then((result: { providerConfigKey: string; connectionId: string }) => {
+          setApps((prev) =>
+            prev.map((a) =>
+              a.name.toLowerCase() === result.providerConfigKey.toLowerCase()
+                ? { ...a, connected: true }
+                : a
+            )
+          );
+          void fetch(`${BACKEND_URL}/api/connect`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              user_id: userId,
+              tool: appName,
+              connection_id: result.connectionId,
+            }),
+          });
+          setConnecting(null);
+        })
+        .catch((err: unknown) => {
+          console.error('[ConnectApp] nango.auth error', err);
+          setConnecting(null);
+        });
     } catch (err) {
-      console.error('[ConnectApp]', err);
+      console.error('[ConnectApp] session error', err);
       setConnecting(null);
     }
   };
