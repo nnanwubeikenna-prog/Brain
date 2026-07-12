@@ -7,7 +7,10 @@ import {
   Upload, Trash2, Loader2,
 } from "lucide-react";
 
-const BACKEND_URL = "https://b00dee1a-faf6-4ce1-acba-96e99e4523cb-00-2lowjfdxf78br.spock.replit.dev";
+const BACKEND_URL =
+  typeof window !== "undefined"
+    ? `${window.location.protocol}//${window.location.hostname}:8000`
+    : "http://localhost:8000";
 
 function getUserId(): string {
   if (typeof window === "undefined") return "";
@@ -55,6 +58,11 @@ function Index() {
   const [workTab, setWorkTab] = useState<WorkTab>("files");
   const [chatOpen, setChatOpen] = useState(false);
   const isMobile = useIsMobile();
+
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t === "tools" || t === "people" || t === "files") setWorkTab(t);
+  }, []);
 
   const jumpToCanvas = () => {
     setActive("work");
@@ -383,12 +391,16 @@ const INITIAL_APPS: AppItem[] = [
 function AppGrid({ layout }: { layout: "grid" | "list" }) {
   const [apps, setApps] = useState<AppItem[]>(INITIAL_APPS);
   const [connecting, setConnecting] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
 
   useEffect(() => {
     const userId = getUserId();
     if (!userId) return;
     fetch(`${BACKEND_URL}/api/connections/${userId}`)
-      .then((r) => r.ok ? r.json() : null)
+      .then((r) => {
+        console.log('[AppGrid] connections fetch →', r.status, 'via', BACKEND_URL);
+        return r.ok ? r.json() : null;
+      })
       .then((data: { connections?: string[] } | null) => {
         if (!data?.connections) return;
         const connected = new Set(data.connections.map((c: string) => c.toLowerCase()));
@@ -396,14 +408,18 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
           prev.map((a) => ({ ...a, connected: connected.has(a.name.toLowerCase()) }))
         );
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        console.error('[AppGrid] connections fetch FAILED via', BACKEND_URL, e);
+      });
   }, []);
 
   const connectApp = async (appName: string) => {
     if (typeof window === "undefined") return;
     const userId = getUserId();
     const integrationId = appName.toLowerCase();
+    console.log('[ConnectApp] click:', appName, '→ POST', `${BACKEND_URL}/api/nango/session`);
     setConnecting(appName);
+    setConnectError(null);
 
     try {
       const res = await fetch(`${BACKEND_URL}/api/nango/session`, {
@@ -452,10 +468,13 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
             console.error('[ConnectApp] error type:', e['type']);
             console.error('[ConnectApp] full error:', JSON.stringify(err, null, 2));
           }
+          setConnectError(`${appName}: ${msg}`);
           setConnecting(null);
         });
     } catch (err) {
-      console.error('[ConnectApp] session fetch error', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[ConnectApp] session fetch error:', msg);
+      setConnectError(`${appName}: could not reach backend (${msg})`);
       setConnecting(null);
     }
   };
@@ -463,6 +482,11 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
   if (layout === "list") {
     return (
       <div className="p-1 space-y-0.5">
+        {connectError && (
+          <p className="mx-1 mb-1 rounded-md border border-red-200 bg-red-50 px-2 py-1.5 text-[10px] text-red-700 leading-snug">
+            {connectError}
+          </p>
+        )}
         {apps.map((a) => (
           <button
             key={a.name}
@@ -488,6 +512,11 @@ function AppGrid({ layout }: { layout: "grid" | "list" }) {
 
   return (
     <div className="p-3">
+      {connectError && (
+        <p className="mb-2 rounded-md border border-red-200 bg-red-50 px-2 py-1.5 text-[10px] text-red-700 leading-snug">
+          {connectError}
+        </p>
+      )}
       <div className="grid grid-cols-3 gap-2">
         {apps.map((a) => (
           <button
