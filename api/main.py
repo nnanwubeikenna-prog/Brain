@@ -1,4 +1,6 @@
+import logging
 import os
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
@@ -11,10 +13,66 @@ from api.routes.memory import router as memory_router
 from api.routes.nango_session import router as nango_session_router
 from api.routes.skills import router as skills_router
 
+logger = logging.getLogger(__name__)
+
+# Build the MCP ASGI sub-app at import time so both the mount and the
+# lifespan (which must run its session manager) can reference it.
+try:
+    from api.mcp.server import mcp, get_mcp_app
+
+    mcp_asgi = get_mcp_app()
+except Exception as _mcp_err:
+    logger.error(f"[mcp] failed to initialize MCP app: {_mcp_err}")
+    mcp = None
+    mcp_asgi = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # ── APScheduler: autonomous background ingestion every 30 minutes ─────────
+    scheduler = None
+    try:
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+        from apscheduler.triggers.interval import IntervalTrigger
+
+        from api.scheduler import scheduled_ingestion
+
+        scheduler = AsyncIOScheduler()
+        scheduler.add_job(
+            scheduled_ingestion,
+            IntervalTrigger(minutes=30),
+            id="nango_auto_ingestion",
+            coalesce=True,
+            max_instances=1,
+            misfire_grace_time=300,
+        )
+        scheduler.start()
+        logger.info("[scheduler] APScheduler started — Nango auto-ingestion every 30 minutes")
+    except Exception as e:
+        logger.error(f"[scheduler] failed to start APScheduler: {e}")
+
+    # ── MCP session manager: required for the streamable HTTP transport ───────
+    try:
+        if mcp is not None and mcp_asgi is not None:
+            async with mcp.session_manager.run():
+                logger.info("[mcp] session manager running — MCP available at /mcp")
+                yield
+        else:
+            yield
+    finally:
+        if scheduler is not None:
+            try:
+                scheduler.shutdown(wait=False)
+                logger.info("[scheduler] APScheduler shut down")
+            except Exception as e:
+                logger.warning(f"[scheduler] shutdown error: {e}")
+
+
 app = FastAPI(
     title="Company Brain",
     description="Autonomous organizational memory OS — temporal knowledge graph with LLM proxy and MCP.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -32,13 +90,8 @@ app.include_router(memory_router, prefix="/api")
 app.include_router(nango_session_router, prefix="/api")
 app.include_router(skills_router, prefix="/api")
 
-try:
-    from api.mcp.server import get_mcp_app
-
-    mcp_asgi = get_mcp_app()
+if mcp_asgi is not None:
     app.mount("/mcp", mcp_asgi)
-except Exception as _mcp_err:
-    pass
 
 
 @app.get("/api/health")
@@ -73,6 +126,9 @@ async def health():
         services["supabase"] = "configured"
     else:
         services["supabase"] = "not_configured"
+
+    services["mcp"] = "mounted" if mcp_asgi is not None else "unavailable"
+    services["scheduler"] = "enabled"
 
     return {"status": "ok", "services": services}
 

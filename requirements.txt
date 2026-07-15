@@ -11,3 +11,4 @@ litellm
 mcp
 httpx
 pydantic
+apscheduler

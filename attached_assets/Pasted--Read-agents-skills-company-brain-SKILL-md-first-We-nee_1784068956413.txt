@@ -1,0 +1,32 @@
+
+
+"Read .agents/skills/company-brain/SKILL.md first.
+
+We need to confirm and fix that ALL components of Company Brain share ONE unified state through the temporal knowledge graph. Here is what needs to work as one connected system:
+
+**1. Unified memory — confirm this works:**
+When ingestion agent pulls Notion data AND when proxy agent captures conversations — both must store facts in the SAME Graphiti/Neo4j graph under the same user_id. Run a test: ingest Notion for user_id test_company using connection_id daf12e8c-02f7-464c-b9b8-f9d03a5408ae, then send a chat message, then check /api/memory/all to confirm BOTH notion facts AND conversation facts appear together in one graph. Report what you find.
+
+**2. Relationship extraction — fix this:**
+Graphiti should automatically extract relationships between facts not just store them as separate nodes. For example: 'Zenith Tech is a client' and 'Zenith Tech signed a contract in March' should be connected as related nodes about the same entity. Check if Graphiti is configured to extract entity relationships. If not configure it correctly. Graphiti does this automatically when properly initialized — verify the initialization in api/memory/engine.py is correct.
+
+**3. Autonomous background ingestion — add this:**
+Add APScheduler to api/main.py. Every 30 minutes fetch all active Nango connections and trigger ingestion for each one automatically. This makes the system truly autonomous — it learns without anyone doing anything.
+
+**4. MCP test — do this:**
+The MCP server is at /mcp. Test it by calling GET /mcp and confirming it responds correctly. Then document the exact command a Claude Code user needs to add our MCP server to their Claude.
+
+**5. Agent state sharing — confirm this:**
+Confirm that ingestion_agent, proxy_agent, and skill_agent all read from and write to the same Graphiti instance. They should share state through the graph not through separate databases.
+
+**6. Skills from real data — test this:**
+Call POST /api/skills/generate for user_id test_company. Confirm it generates real skill files based on the Notion data and conversations already stored. Report what skills were generated.
+
+After completing all of this — run one end to end test:
+- Ingest Notion data
+- Send chat message asking about the ingested data
+- Confirm memory_context in response contains real Notion facts
+- Confirm new facts from conversation are stored back in graph
+- Report the full test result
+
+This is the complete engine test. Everything must work as one unified system.

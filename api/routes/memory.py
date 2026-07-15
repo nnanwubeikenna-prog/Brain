@@ -1,6 +1,11 @@
 from fastapi import APIRouter, Query
 
-from api.memory.engine import fetch_memory, fetch_all_memory, semantic_search
+from api.memory.engine import (
+    fetch_memory,
+    fetch_all_memory,
+    fetch_entity_graph,
+    semantic_search,
+)
 
 router = APIRouter()
 
@@ -38,6 +43,24 @@ async def get_all_memory(
         }
     except Exception as e:
         return {"error": str(e), "memories": {}, "user_id": user_id}
+
+
+@router.get("/memory/graph")
+async def get_memory_graph(
+    user_id: str = Query(..., description="User ID"),
+    limit: int = Query(50, description="Max entities"),
+):
+    """Entity-relationship view: entities extracted from facts and the facts
+    connected to each one through MENTIONS relationships."""
+    try:
+        graph = await fetch_entity_graph(user_id, limit=limit)
+        return {
+            "user_id": user_id,
+            "entities": graph["entities"],
+            "total_entities": graph["total_entities"],
+        }
+    except Exception as e:
+        return {"error": str(e), "entities": [], "user_id": user_id}
 
 
 @router.get("/memory/search")

@@ -10,6 +10,12 @@ mcp = FastMCP(
         "Company Brain is an organizational memory OS. "
         "Use these tools to read and write company knowledge, skills, and data."
     ),
+    # Serve the MCP protocol at the root of this sub-app so that mounting it
+    # under /mcp in FastAPI exposes the endpoint at /mcp (not /mcp/mcp).
+    streamable_http_path="/",
+    # Stateless mode: every request is self-contained — no session persistence
+    # required, which makes the endpoint directly usable by curl and MCP clients.
+    stateless_http=True,
 )
 
 
