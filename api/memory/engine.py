@@ -7,11 +7,19 @@ import math
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 
+import httpx
 from neo4j import AsyncGraphDatabase
 
 logger = logging.getLogger(__name__)
 
 _driver = None
+
+# Sized for 300+ concurrent users: connection pool limit is configurable via
+# environment so production can tune it without a code change.
+MAX_CONNECTION_POOL_SIZE = int(os.environ.get("MAX_CONNECTION_POOL_SIZE", "100"))
+
+# The Graphiti microservice (separate process — avoids event-loop conflicts).
+GRAPHITI_SERVICE_URL = os.environ.get("GRAPHITI_SERVICE_URL", "http://127.0.0.1:8008")
 
 
 def get_neo4j_driver():
@@ -20,7 +28,11 @@ def get_neo4j_driver():
         uri = os.environ.get("NEO4J_URI", "bolt://localhost:7687")
         user = os.environ.get("NEO4J_USERNAME", "neo4j")
         password = os.environ.get("NEO4J_PASSWORD", "password")
-        _driver = AsyncGraphDatabase.driver(uri, auth=(user, password))
+        _driver = AsyncGraphDatabase.driver(
+            uri,
+            auth=(user, password),
+            max_connection_pool_size=MAX_CONNECTION_POOL_SIZE,
+        )
     return _driver
 
 
@@ -142,7 +154,7 @@ async def link_entities(memory_id: str, user_id: str, content: str, timestamp: s
         return 0
 
 
-async def store_memory(
+async def native_store_memory(
     content: str,
     source: str,
     user_id: str,
@@ -206,7 +218,7 @@ async def store_memory(
         raise RuntimeError(f"Failed to store memory: {str(e)}") from e
 
 
-async def fetch_memory(query: str, user_id: str, limit: int = 5) -> List[str]:
+async def native_fetch_memory(query: str, user_id: str, limit: int = 5) -> List[str]:
     try:
         driver = get_neo4j_driver()
         words = [w.lower() for w in query.split() if len(w) > 3]
@@ -280,7 +292,7 @@ async def fetch_memory(query: str, user_id: str, limit: int = 5) -> List[str]:
         raise RuntimeError(f"Failed to fetch memory: {str(e)}") from e
 
 
-async def fetch_all_memory(user_id: str) -> Dict[str, List[Dict]]:
+async def native_fetch_all_memory(user_id: str) -> Dict[str, List[Dict]]:
     try:
         driver = get_neo4j_driver()
         async with driver.session() as session:
@@ -318,7 +330,7 @@ async def fetch_all_memory(user_id: str) -> Dict[str, List[Dict]]:
         raise RuntimeError(f"Failed to fetch all memory: {str(e)}") from e
 
 
-async def fetch_entity_graph(user_id: str, limit: int = 50) -> Dict[str, Any]:
+async def native_fetch_entity_graph(user_id: str, limit: int = 50) -> Dict[str, Any]:
     """Return the entity-relationship view of the graph: each entity with the
     current facts that mention it. Used to verify relationship extraction."""
     try:
@@ -353,7 +365,7 @@ async def fetch_entity_graph(user_id: str, limit: int = 50) -> Dict[str, Any]:
         raise RuntimeError(f"Failed to fetch entity graph: {str(e)}") from e
 
 
-async def fetch_skills(user_id: str) -> List[str]:
+async def native_fetch_skills(user_id: str) -> List[str]:
     try:
         driver = get_neo4j_driver()
         async with driver.session() as session:
@@ -375,7 +387,7 @@ async def fetch_skills(user_id: str) -> List[str]:
         raise RuntimeError(f"Failed to fetch skills: {str(e)}") from e
 
 
-async def semantic_search(query: str, user_id: str, limit: int = 5) -> List[str]:
+async def native_semantic_search(query: str, user_id: str, limit: int = 5) -> List[str]:
     try:
         gemini_key = os.environ.get("GEMINI_API_KEY")
 
@@ -426,6 +438,132 @@ async def semantic_search(query: str, user_id: str, limit: int = 5) -> List[str]
             except Exception:
                 pass
 
-        return await fetch_memory(query, user_id, limit)
+        return await native_fetch_memory(query, user_id, limit)
     except Exception as e:
         raise RuntimeError(f"Failed to perform semantic search: {str(e)}") from e
+
+
+# ── Graphiti service client ───────────────────────────────────────────────────
+# The public API (same signatures as before) now routes through the Graphiti
+# microservice, which layers Graphiti episode ingestion + hybrid retrieval on
+# top of the temporal Memory store. If the service is unreachable the engine
+# falls back to the direct Neo4j path — loudly logged, and surfaced in
+# /api/health — so a service outage degrades retrieval quality instead of
+# taking the whole product down.
+
+_service_client: Optional[httpx.AsyncClient] = None
+
+
+class GraphitiServiceError(RuntimeError):
+    pass
+
+
+def _get_service_client() -> httpx.AsyncClient:
+    global _service_client
+    if _service_client is None:
+        _service_client = httpx.AsyncClient(
+            base_url=GRAPHITI_SERVICE_URL,
+            timeout=httpx.Timeout(30.0, connect=2.0),
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+        )
+    return _service_client
+
+
+async def _service_request(method: str, path: str, **kwargs) -> Dict[str, Any]:
+    try:
+        client = _get_service_client()
+        resp = await client.request(method, path, **kwargs)
+        if resp.status_code >= 400:
+            raise GraphitiServiceError(
+                f"{method} {path} -> {resp.status_code}: {resp.text[:200]}"
+            )
+        return resp.json()
+    except GraphitiServiceError:
+        raise
+    except Exception as e:
+        raise GraphitiServiceError(f"{method} {path} unreachable: {e}") from e
+
+
+async def graphiti_service_health() -> Dict[str, Any]:
+    """Used by /api/health. Raises GraphitiServiceError when the service is down."""
+    return await _service_request("GET", "/health")
+
+
+async def store_memory(
+    content: str,
+    source: str,
+    user_id: str,
+    is_skill: bool = False,
+) -> Dict[str, Any]:
+    try:
+        return await _service_request(
+            "POST",
+            "/store_memory",
+            json={
+                "content": content,
+                "source": source,
+                "user_id": user_id,
+                "is_skill": is_skill,
+            },
+        )
+    except GraphitiServiceError as e:
+        logger.error(f"[engine] Graphiti service store failed ({e}) — direct Neo4j fallback")
+        return await native_store_memory(content, source, user_id, is_skill)
+
+
+async def fetch_memory(query: str, user_id: str, limit: int = 5) -> List[str]:
+    try:
+        data = await _service_request(
+            "GET",
+            "/fetch_memory",
+            params={"query": query, "user_id": user_id, "limit": limit},
+        )
+        return data.get("results", [])
+    except GraphitiServiceError as e:
+        logger.error(f"[engine] Graphiti service fetch failed ({e}) — direct Neo4j fallback")
+        return await native_fetch_memory(query, user_id, limit)
+
+
+async def fetch_all_memory(user_id: str) -> Dict[str, List[Dict]]:
+    try:
+        data = await _service_request(
+            "GET", "/fetch_all_memory", params={"user_id": user_id}
+        )
+        return data.get("memories", {})
+    except GraphitiServiceError as e:
+        logger.error(f"[engine] Graphiti service fetch_all failed ({e}) — direct Neo4j fallback")
+        return await native_fetch_all_memory(user_id)
+
+
+async def fetch_skills(user_id: str) -> List[str]:
+    try:
+        data = await _service_request(
+            "GET", "/fetch_skills", params={"user_id": user_id}
+        )
+        return data.get("skills", [])
+    except GraphitiServiceError as e:
+        logger.error(f"[engine] Graphiti service fetch_skills failed ({e}) — direct Neo4j fallback")
+        return await native_fetch_skills(user_id)
+
+
+async def semantic_search(query: str, user_id: str, limit: int = 5) -> List[str]:
+    try:
+        data = await _service_request(
+            "GET",
+            "/semantic_search",
+            params={"query": query, "user_id": user_id, "limit": limit},
+        )
+        return data.get("results", [])
+    except GraphitiServiceError as e:
+        logger.error(f"[engine] Graphiti service semantic failed ({e}) — direct Neo4j fallback")
+        return await native_semantic_search(query, user_id, limit)
+
+
+async def fetch_entity_graph(user_id: str, limit: int = 50) -> Dict[str, Any]:
+    try:
+        return await _service_request(
+            "GET", "/graph", params={"user_id": user_id, "limit": limit}
+        )
+    except GraphitiServiceError as e:
+        logger.error(f"[engine] Graphiti service graph failed ({e}) — direct Neo4j fallback")
+        return await native_fetch_entity_graph(user_id, limit)

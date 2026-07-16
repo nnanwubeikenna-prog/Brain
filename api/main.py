@@ -11,6 +11,7 @@ from api.routes.connect import router as connect_router
 from api.routes.connections import router as connections_router
 from api.routes.memory import router as memory_router
 from api.routes.nango_session import router as nango_session_router
+from api.routes.nango_webhook import router as nango_webhook_router
 from api.routes.skills import router as skills_router
 
 logger = logging.getLogger(__name__)
@@ -29,25 +30,37 @@ except Exception as _mcp_err:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # ── APScheduler: autonomous background ingestion every 30 minutes ─────────
+    # ── APScheduler: maintenance jobs only. Ingestion is event-driven via
+    # Nango webhooks (/api/nango/webhook) — no more Notion/Trello polling. ────
     scheduler = None
     try:
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
         from apscheduler.triggers.interval import IntervalTrigger
 
-        from api.scheduler import scheduled_ingestion
+        from api.scheduler import connection_maintenance, graph_maintenance
 
         scheduler = AsyncIOScheduler()
         scheduler.add_job(
-            scheduled_ingestion,
-            IntervalTrigger(minutes=30),
-            id="nango_auto_ingestion",
+            connection_maintenance,
+            IntervalTrigger(hours=1),
+            id="connection_maintenance",
             coalesce=True,
             max_instances=1,
             misfire_grace_time=300,
         )
+        scheduler.add_job(
+            graph_maintenance,
+            IntervalTrigger(hours=24),
+            id="graph_maintenance",
+            coalesce=True,
+            max_instances=1,
+            misfire_grace_time=3600,
+        )
         scheduler.start()
-        logger.info("[scheduler] APScheduler started — Nango auto-ingestion every 30 minutes")
+        logger.info(
+            "[scheduler] APScheduler started — maintenance only "
+            "(connection health hourly, graph cleanup daily); ingestion is webhook-driven"
+        )
     except Exception as e:
         logger.error(f"[scheduler] failed to start APScheduler: {e}")
 
@@ -88,6 +101,7 @@ app.include_router(connect_router, prefix="/api")
 app.include_router(connections_router, prefix="/api")
 app.include_router(memory_router, prefix="/api")
 app.include_router(nango_session_router, prefix="/api")
+app.include_router(nango_webhook_router, prefix="/api")
 app.include_router(skills_router, prefix="/api")
 
 if mcp_asgi is not None:
@@ -128,7 +142,21 @@ async def health():
         services["supabase"] = "not_configured"
 
     services["mcp"] = "mounted" if mcp_asgi is not None else "unavailable"
-    services["scheduler"] = "enabled"
+    services["scheduler"] = "maintenance_jobs"
+    services["ingestion"] = "webhook_driven"
+
+    try:
+        from api.memory.engine import graphiti_service_health
+
+        gh = await graphiti_service_health()
+        services["graphiti_service"] = {
+            "status": gh.get("status", "unknown"),
+            "graphiti": gh.get("graphiti", "unknown"),
+            "neo4j": gh.get("neo4j", "unknown"),
+            "episodes": gh.get("episodes", {}),
+        }
+    except Exception as e:
+        services["graphiti_service"] = f"unreachable: {str(e)[:120]}"
 
     return {"status": "ok", "services": services}
 
